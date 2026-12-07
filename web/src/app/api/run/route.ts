@@ -17,6 +17,7 @@ import { createCvEnvelopeFilter, type CvEnvelope } from "@/lib/cv-envelope.mjs";
 import { createReportEnvelopeFilter } from "@/lib/report-envelope.mjs";
 import { persistEvaluation, evaluateRunOutcome, evaluationOutcomeEvent } from "@/lib/report-persist.mjs";
 import { buildPrompt, isShellSafeCompanyName } from "@/lib/run-prompts.mjs";
+import { prefetchSpaJd } from "@/lib/spa-prefetch.mjs";
 import { parseCoverRequest } from "@/lib/cover-brief.mjs";
 import { capabilitiesFor } from "@/lib/worker-capabilities.mjs";
 import { fencingReport, isCliAllowedForCapabilities } from "@/lib/cli-fencing.mjs";
@@ -179,6 +180,8 @@ export async function POST(req: Request) {
   const userTemplatesDir = dataRoot
     ? await resolveUserTemplatesDir(codeRoot, dataRoot)
     : undefined;
+  // Gupy e outras SPAs: o WebFetch so enxerga o shell, entao o servidor le a vaga com o Playwright local.
+  const prefetchedJd = kind === "evaluate" ? await prefetchSpaJd(input, codeRoot) : null;
   const prompt = buildPrompt({
     kind,
     input,
@@ -194,6 +197,7 @@ export async function POST(req: Request) {
     coverBrief: coverRequest?.ok ? coverRequest.brief : undefined,
     profile: profileRef(careerOpsRoot()),
     evaluationInstructions,
+    prefetchedJd,
   });
 
   const isClaude = cliId === "claude";
@@ -210,7 +214,11 @@ export async function POST(req: Request) {
   // A CLI with its own structured stream gets the argv that turns it on, so its
   // stdout matches spec.parseEvent below; spec.args stays the plain-text argv the
   // envelope-parsing routes rely on.
-  const args = isClaude ? claudeCliArgs({ kind, prompt }) : (spec.streamArgs ?? spec.args)(prompt);
+  // Claude gets the prompt on stdin: as an argv entry it blows the Windows
+  // command-line limit (spawn ENAMETOOLONG) on a full evaluation prompt.
+  const args = isClaude
+    ? claudeCliArgs({ kind, prompt, promptViaStdin: true })
+    : (spec.streamArgs ?? spec.args)(prompt);
 
   // Tracker-mutating runs hold a write token so a row delete can't race their
   // merge (tracker.mjs delete doesn't yet share a lock with merge-tracker,
@@ -231,7 +239,7 @@ export async function POST(req: Request) {
     child = spawnHeadlessCli(
       binPath,
       args,
-      { cwd: careerOpsRoot(), env: process.env },
+      { cwd: careerOpsRoot(), env: process.env, ...(isClaude ? { stdinText: prompt } : {}) },
       { cliId, capabilities },
     );
   } catch (e) {

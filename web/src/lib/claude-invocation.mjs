@@ -150,13 +150,18 @@ export function grantsWriteCapability(scope) {
  * Assembled here, not in the route, so a guard can assert on the command line
  * that actually ships instead of on source text that can be rewritten around it.
  *
- * @param {{kind: string, prompt: string}} args
+ * With `promptViaStdin`, the prompt is left out of the argv and `-p` is passed
+ * alone: `claude -p` then reads the prompt from stdin. The caller must write it
+ * there (spawnHeadlessCli's `stdinText`). Needed on Windows, where a long prompt in
+ * argv exceeds the CreateProcess command-line limit (`spawn ENAMETOOLONG`).
+ *
+ * @param {{kind: string, prompt: string, promptViaStdin?: boolean}} args
  * @returns {string[]}
  */
-export function claudeCliArgs({ kind, prompt }) {
+export function claudeCliArgs({ kind, prompt, promptViaStdin = false }) {
   const scope = toolScopeFor(kind);
   return [
-    "-p", prompt,
+    ...(promptViaStdin ? ["-p"] : ["-p", prompt]),
     "--output-format", "stream-json",
     "--verbose",
     "--include-partial-messages",

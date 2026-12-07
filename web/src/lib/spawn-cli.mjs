@@ -41,7 +41,7 @@ import { prepareCliLaunch } from "./cli-launch.mjs";
  *
  * @param {string} binPath
  * @param {string[]} args
- * @param {import("node:child_process").SpawnOptionsWithoutStdio} options
+ * @param {import("node:child_process").SpawnOptionsWithoutStdio & {stdinText?: string}} options
  * @param {{cliId: string, capabilities: import("./worker-capabilities.mjs").Capabilities}} fencing
  */
 export function spawnHeadlessCli(binPath, args, options, fencing) {
@@ -68,7 +68,14 @@ export function spawnHeadlessCli(binPath, args, options, fencing) {
   // output at all; the same spawn with windowsHide (CREATE_NO_WINDOW) succeeds.
   // Nothing spawned here needs a console, so never inherit one. Set after the
   // caller's options so no caller can opt back in. No-op on POSIX (#3809).
-  const child = spawn(launch.command, launch.args, { ...options, windowsHide: true });
-  child.stdin?.end();
+  // `stdinText` is ours, not spawn's: text to feed the CLI on stdin (used to pass a
+  // long prompt without argv, see claudeCliArgs `promptViaStdin`). Absent → stdin
+  // is closed immediately, as before.
+  const { stdinText, ...spawnOptions } = options;
+  const child = spawn(launch.command, launch.args, { ...spawnOptions, windowsHide: true });
+  // A CLI that exits early closes the pipe; swallow EPIPE rather than crash the server.
+  child.stdin?.on?.("error", () => {});
+  if (typeof stdinText === "string") child.stdin?.end(stdinText, "utf8");
+  else child.stdin?.end();
   return child;
 }
